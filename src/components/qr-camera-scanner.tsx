@@ -95,6 +95,8 @@ export async function waitForCameraPreview(video: HTMLVideoElement | null, timeo
 export function QrCameraScanner({ busy, onCancel, onDiagnostic, onScan }: QrCameraScannerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
+  const onDiagnosticRef = useRef(onDiagnostic);
+  const onScanRef = useRef(onScan);
   const handledRef = useRef(false);
   const reportedNativeErrorRef = useRef(false);
   const reportedZxingErrorRef = useRef(false);
@@ -103,15 +105,21 @@ export function QrCameraScanner({ busy, onCancel, onDiagnostic, onScan }: QrCame
   const [previewReady, setPreviewReady] = useState(false);
 
   useEffect(() => {
+    onDiagnosticRef.current = onDiagnostic;
+    onScanRef.current = onScan;
+  }, [onDiagnostic, onScan]);
+
+  useEffect(() => {
     let cancelled = false;
     let nativeScanTimer: number | null = null;
     let nativeScanRunning = false;
     handledRef.current = false;
     reportedNativeErrorRef.current = false;
     reportedZxingErrorRef.current = false;
-    onDiagnostic?.("scanner_opened", `secure=${window.isSecureContext}`);
+    const report = (stage: QrDiagnosticStage, detail?: string) => onDiagnosticRef.current?.(stage, detail);
+    report("scanner_opened", `secure=${window.isSecureContext}`);
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      onDiagnostic?.("camera_error", "MediaDevicesUnavailable");
+      report("camera_error", "MediaDevicesUnavailable");
       const timer = window.setTimeout(() => setError("이 브라우저에서는 카메라를 사용할 수 없어요. QR 코드를 직접 입력해 주세요."), 0);
       return () => window.clearTimeout(timer);
     }
@@ -124,14 +132,14 @@ export function QrCameraScanner({ busy, onCancel, onDiagnostic, onScan }: QrCame
     const decode = (result: Parameters<Parameters<typeof reader.decodeFromConstraints>[2]>[0], error: Parameters<Parameters<typeof reader.decodeFromConstraints>[2]>[1]) => {
       if (error && safeErrorName(error) !== "NotFoundException" && !reportedZxingErrorRef.current) {
         reportedZxingErrorRef.current = true;
-        onDiagnostic?.("zxing_decoder_error", safeErrorName(error));
+        report("zxing_decoder_error", safeErrorName(error));
       }
       if (!result || handledRef.current || cancelled) return;
       handledRef.current = true;
-      onDiagnostic?.("qr_detected_zxing", `length=${result.getText().length}`);
+      report("qr_detected_zxing", `length=${result.getText().length}`);
       window.clearTimeout(helpTimer);
       controlsRef.current?.stop();
-      onScan(result.getText());
+      onScanRef.current(result.getText());
     };
     const startScanner = async () => {
       let lastError: unknown = null;
@@ -154,16 +162,16 @@ export function QrCameraScanner({ busy, onCancel, onDiagnostic, onScan }: QrCame
           }
           const hasPreview = await waitForCameraPreview(video);
           if (!hasPreview && !handledRef.current) {
-            onDiagnostic?.("camera_error", `PreviewTimeout, profile=${index + 1}`);
+            report("camera_error", `PreviewTimeout, profile=${index + 1}`);
             controls.stop();
             controlsRef.current = null;
             if (videoRef.current) videoRef.current.srcObject = null;
             continue;
           }
           setPreviewReady(true);
-          onDiagnostic?.("camera_stream_started", cameraStreamDetail(videoRef.current));
+          report("camera_stream_started", cameraStreamDetail(videoRef.current));
           const detector = createNativeQrDetector();
-          onDiagnostic?.(detector ? "native_detector_available" : "native_detector_unavailable");
+          report(detector ? "native_detector_available" : "native_detector_unavailable");
           const scanWithNativeDetector = async () => {
             const video = videoRef.current;
             if (!detector || !video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || nativeScanRunning || handledRef.current || cancelled) return;
@@ -173,15 +181,15 @@ export function QrCameraScanner({ busy, onCancel, onDiagnostic, onScan }: QrCame
               const value = detected.find((item) => item.rawValue?.trim())?.rawValue?.trim();
               if (!value || handledRef.current || cancelled) return;
               handledRef.current = true;
-              onDiagnostic?.("qr_detected_native", `length=${value.length}`);
+              report("qr_detected_native", `length=${value.length}`);
               window.clearTimeout(helpTimer);
               controlsRef.current?.stop();
-              onScan(value);
+              onScanRef.current(value);
             } catch (error) {
               // Android 기기별 BarcodeDetector 편차가 있어 ZXing 경로를 계속 유지한다.
               if (!reportedNativeErrorRef.current) {
                 reportedNativeErrorRef.current = true;
-                onDiagnostic?.("native_detector_error", safeErrorName(error));
+                report("native_detector_error", safeErrorName(error));
               }
             } finally {
               nativeScanRunning = false;
@@ -194,7 +202,7 @@ export function QrCameraScanner({ busy, onCancel, onDiagnostic, onScan }: QrCame
           return;
         } catch (reason) {
           lastError = reason;
-          onDiagnostic?.("camera_error", `${safeErrorName(reason)}, profile=${index + 1}`);
+          report("camera_error", `${safeErrorName(reason)}, profile=${index + 1}`);
           controlsRef.current?.stop();
           controlsRef.current = null;
           if (videoRef.current) videoRef.current.srcObject = null;
@@ -213,7 +221,10 @@ export function QrCameraScanner({ busy, onCancel, onDiagnostic, onScan }: QrCame
       controlsRef.current?.stop();
       controlsRef.current = null;
     };
-  }, [onDiagnostic, onScan]);
+    // The scanner lifecycle belongs to this mounted sheet. Callback identity
+    // changes can happen when camera permission temporarily blurs/refocuses the
+    // PWA; refs above keep callbacks current without stopping the first stream.
+  }, []);
 
   return <div className="camera-sheet" role="dialog" aria-modal="true" aria-labelledby="camera-title">
     <div className="camera-sheet__header">
