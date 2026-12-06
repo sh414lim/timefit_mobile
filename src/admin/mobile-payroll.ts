@@ -9,7 +9,7 @@ export type PayrollWorkspace = { staff:PayrollStaff[]; contracts:PayrollContract
 export async function loadMobilePayroll(client:SupabaseClient,organizationId:string,month:string):Promise<PayrollWorkspace>{
   const settlementMonth=`${month}-01`;
   const [staffResult,contractsResult,draftResult]=await Promise.all([
-    client.from("timefit_user_staff").select("id,display_name,pay_type,department,category:timefit_user_staff_categories(name)").eq("organization_id",organizationId).eq("worker_type","regular").is("archived_at",null).order("sort_order"),
+    client.from("timefit_user_staff").select("id,display_name,pay_type,department,category:timefit_user_staff_categories(name)").eq("organization_id",organizationId).eq("worker_type","regular").eq("employment_status","active").order("sort_order"),
     client.from("timefit_user_payroll_contracts").select("id,staff_id,pay_type,hourly_wage,daily_wage,monthly_salary,annual_salary,effective_from,memo").eq("organization_id",organizationId).order("effective_from",{ascending:false}),
     client.from("timefit_user_payroll_drafts").select("id,status,updated_at").eq("organization_id",organizationId).eq("settlement_month",settlementMonth).maybeSingle()
   ]);

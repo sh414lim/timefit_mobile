@@ -26,6 +26,8 @@ export function EmployeeAttendance({ context }: { context: MobileRoleContext }) 
   const [diagnostics, setDiagnostics] = useState<QrDiagnosticEvent[]>([]);
   const requestKeyRef = useRef(crypto.randomUUID());
   const busyRef = useRef(false);
+  const manualDetailsRef = useRef<HTMLDetailsElement>(null);
+  const manualInputRef = useRef<HTMLInputElement>(null);
   useUpdateSafetyBlocker("attendance-write", "출퇴근 기록을 처리 중이에요", busy || recovery !== null);
 
   const addDiagnostic = useCallback((stage: QrDiagnosticStage, detail?: string) => {
@@ -140,6 +142,12 @@ export function EmployeeAttendance({ context }: { context: MobileRoleContext }) 
     void submit(normalizedToken);
   }, [submit]);
 
+  function openManualEntry() {
+    setScanning(false);
+    if (manualDetailsRef.current) manualDetailsRef.current.open = true;
+    manualInputRef.current?.focus();
+  }
+
   const nextAction = effectiveAttendanceAction(state);
   const actionLabel = nextAction === "check_out" ? "퇴근" : "출근";
   const scanDisabled = attendanceScanDisabled(state, busy, loadingState);
@@ -156,7 +164,7 @@ export function EmployeeAttendance({ context }: { context: MobileRoleContext }) 
       <p className="qr-help">매장에 표시된 QR을 인식하면 서버의 현재 시각으로 출근·퇴근이 즉시 기록됩니다.</p>
       <button className="camera-button" disabled={scanDisabled} onClick={() => { setMessage(""); setScanning(true); }}><span aria-hidden="true">▣</span>{cameraButtonLabel}</button>
       {!state && !loadingState && <button className="secondary-button attendance-retry" onClick={() => void refresh()}>출퇴근 상태 다시 불러오기</button>}
-      <details className="manual-qr"><summary>카메라를 사용할 수 없나요?</summary><label htmlFor="manual-qr-value">QR 링크 또는 코드 직접 입력</label><input id="manual-qr-value" value={token} onChange={(event) => setToken(event.target.value)} placeholder="QR 링크 또는 코드"/><button className="secondary-button" disabled={scanDisabled} onClick={() => void submit()}>{`코드로 ${actionLabel}`}</button></details>
+      <details className="manual-qr" ref={manualDetailsRef}><summary>카메라를 사용할 수 없나요?</summary><label htmlFor="manual-qr-value">QR 링크 또는 코드 직접 입력</label><input id="manual-qr-value" ref={manualInputRef} value={token} onChange={(event) => setToken(event.target.value)} placeholder="QR 링크 또는 코드"/><button className="secondary-button" disabled={scanDisabled} onClick={() => void submit()}>{`코드로 ${actionLabel}`}</button></details>
       {message && <p className="attendance-message" role="status" aria-live="polite">{message}</p>}
       {recovery && <div className="request-recovery" role="alert"><span>출퇴근 저장 여부를 다시 확인해야 해요.</span><button disabled={busy || !isBrowserOnline()} onClick={() => void submit(undefined, recovery)}>저장 여부 확인</button></div>}
     </div>
@@ -167,7 +175,7 @@ export function EmployeeAttendance({ context }: { context: MobileRoleContext }) 
       <ol>{diagnostics.length ? diagnostics.map((event, index) => <li key={`${event.occurredAt}-${index}`}><time>{new Date(event.occurredAt).toLocaleTimeString("ko-KR", { hour12: false })}</time><strong>{event.label}</strong>{event.detail && <code>{event.detail}</code>}</li>) : <li className="empty">아직 진단 이벤트가 없습니다.</li>}</ol>
     </section>}
     {scanning && (
-      <QrCameraScanner busy={busy} onCancel={() => setScanning(false)} onDiagnostic={diagnosticsEnabled ? addDiagnostic : undefined} onScan={handleScan}/>
+      <QrCameraScanner busy={busy} onCancel={() => setScanning(false)} onManualEntry={openManualEntry} onDiagnostic={diagnosticsEnabled ? addDiagnostic : undefined} onScan={handleScan}/>
     )}
   </section>;
 }

@@ -8,6 +8,7 @@ import type { QrDiagnosticStage } from "@/attendance/qr-diagnostics";
 type QrCameraScannerProps = {
   busy: boolean;
   onCancel: () => void;
+  onManualEntry: () => void;
   onDiagnostic?: (stage: QrDiagnosticStage, detail?: string) => void;
   onScan: (value: string) => void;
 };
@@ -92,7 +93,7 @@ export async function waitForCameraPreview(video: HTMLVideoElement | null, timeo
   return false;
 }
 
-export function QrCameraScanner({ busy, onCancel, onDiagnostic, onScan }: QrCameraScannerProps) {
+export function QrCameraScanner({ busy, onCancel, onManualEntry, onDiagnostic, onScan }: QrCameraScannerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
   const onDiagnosticRef = useRef(onDiagnostic);
@@ -246,7 +247,7 @@ export function QrCameraScanner({ busy, onCancel, onDiagnostic, onScan }: QrCame
       {!previewReady && !error && <div className="camera-preview-loading" role="status"><span/><strong>카메라 화면을 준비하고 있어요</strong></div>}
       {!error && <><div className="camera-frame" aria-hidden="true"/><p>QR을 인식하면 서버 시각으로 즉시 기록합니다.</p></>}
       {needsHelp && !error && !busy && <div className="camera-scan-help" role="status"><strong>QR이 잘 보이지 않아요</strong><span>QR 전체가 네모 안에 들어오도록 20~30cm 떨어지고, 화면 반사를 피해주세요.</span></div>}
-      {error && <div className="camera-error" role="alert"><strong>카메라를 사용할 수 없어요</strong><p>{error}</p><button type="button" className="secondary-button" onClick={onCancel}>직접 입력하기</button></div>}
+      {error && <div className="camera-error" role="alert"><strong>카메라를 사용할 수 없어요</strong><p>{error}</p><button type="button" className="secondary-button" onClick={onManualEntry}>직접 입력하기</button></div>}
       {busy && <div className="camera-busy" role="status"><span/><strong>출퇴근을 처리하고 있어요</strong></div>}
     </div>
   </div>;

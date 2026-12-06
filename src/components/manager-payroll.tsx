@@ -13,10 +13,50 @@ const won=(value:number)=>`${Math.round(value).toLocaleString("ko-KR")}원`;
 
 export function ManagerPayroll({context,onAuthorizationChanged}:{context:MobileRoleContext;userContext:UserContext;onAuthorizationChanged:()=>Promise<UserContext|null>}){
   const canManage=hasAnyManagementPermission(context,["payroll.manage"]);const [month,setMonth]=useState(monthKey());const [workspace,setWorkspace]=useState<PayrollWorkspace|null>(null);const [loading,setLoading]=useState(true);const [message,setMessage]=useState("");const [saving,setSaving]=useState(false);
-  const refresh=useCallback(async()=>{setLoading(true);setMessage("");try{setWorkspace(await loadMobilePayroll(getSupabaseBrowserClient(),context.organizationId,month));}catch{setMessage("급여 데이터를 불러오지 못했어요.");}finally{setLoading(false);}},[context.organizationId,month]);
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setMessage("");
+    try {
+      setWorkspace(await loadMobilePayroll(getSupabaseBrowserClient(), context.organizationId, month));
+      return true;
+    } catch {
+      setMessage("급여 데이터를 불러오지 못했어요.");
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }, [context.organizationId, month]);
   useEffect(()=>{const timer=window.setTimeout(()=>void refresh(),0);return()=>window.clearTimeout(timer);},[refresh]);
   const groups=useMemo(()=>Object.entries(payTypeLabels).map(([type,label])=>({type:type as PayType,label,staff:(workspace?.staff??[]).filter(item=>item.payType===type)})).filter(group=>group.staff.length),[workspace]);
-  async function submit(event:FormEvent<HTMLFormElement>){event.preventDefault();const form=new FormData(event.currentTarget);const payType=String(form.get("payType")) as PayType;const rate=Number(form.get("rate"));if(!rate||rate<1)return setMessage("적용 단가를 확인해 주세요.");setSaving(true);setMessage("");try{const client=getSupabaseBrowserClient();await requireFreshManagementAuthorization(client,context.organizationId,["payroll.manage"]);await saveMobilePayrollContract(client,context.organizationId,{staffId:String(form.get("staffId")),payType,rate,effectiveFrom:String(form.get("effectiveFrom")),memo:String(form.get("memo")||"")});setMessage("급여 계약 이력을 저장했어요.");event.currentTarget.reset();await refresh();}catch(error){setMessage(isAuthorizationChangedError(error)?"급여 관리 권한이 변경되어 저장하지 않았어요.":"급여 계약을 저장하지 못했어요.");if(isAuthorizationChangedError(error))await onAuthorizationChanged();}finally{setSaving(false);}}
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    const payType = String(form.get("payType")) as PayType;
+    const rate = Number(form.get("rate"));
+    if (!rate || rate < 1) {
+      setMessage("적용 단가를 확인해 주세요.");
+      return;
+    }
+    setSaving(true);
+    setMessage("");
+    try {
+      const client = getSupabaseBrowserClient();
+      await requireFreshManagementAuthorization(client, context.organizationId, ["payroll.manage"]);
+      await saveMobilePayrollContract(client, context.organizationId, {
+        staffId: String(form.get("staffId")), payType, rate,
+        effectiveFrom: String(form.get("effectiveFrom")), memo: String(form.get("memo") || ""),
+      });
+      formElement.reset();
+      const refreshed = await refresh();
+      setMessage(refreshed ? "급여 계약 이력을 저장했어요." : "급여 계약은 저장했어요. 목록을 다시 불러와 주세요.");
+    } catch (error) {
+      setMessage(isAuthorizationChangedError(error) ? "급여 관리 권한이 변경되어 저장하지 않았어요." : "급여 계약을 저장하지 못했어요.");
+      if (isAuthorizationChangedError(error)) await onAuthorizationChanged();
+    } finally {
+      setSaving(false);
+    }
+  }
   if(loading&&!workspace)return <section className="admin-state" aria-busy="true"><div className="spinner"/><h2>급여 정보를 불러오고 있어요</h2></section>;
   return <section className="mobile-admin-page">
     {message&&<p className="admin-message" role="status">{message}</p>}

@@ -69,6 +69,11 @@ export function startOfWeek(key: string): string {
   return addDays(key, -offset);
 }
 
+export function shiftMonthStart(key: string, offset: number): string {
+  const [year, month] = key.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1 + offset, 1, 12)).toISOString().slice(0, 10);
+}
+
 export function monthRange(key: string): { from: string; to: string } {
   const [year, month] = key.split("-").map(Number);
   const first = new Date(Date.UTC(year, month - 1, 1, 12));
