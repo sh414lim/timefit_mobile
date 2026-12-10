@@ -2,6 +2,34 @@ import type {SupabaseClient} from "@supabase/supabase-js";
 
 export type StaffDirectoryItem={id:string;name:string;category_id:string|null;category_name:string|null;category_color:string|null;job_title:string|null;joined_on:string;employment_status:string;has_app_account:boolean;today_status:"working"|"completed"|"scheduled"|"none"};
 export type StaffDirectory={timezone:string;referenceDate:string;staff:StaffDirectoryItem[];categories:{id:string;name:string;color:string}[];serverTime:string};
+type StaffDepartment = { name: string; color: string | null; staff: StaffDirectoryItem[] };
+
+export function groupStaffDirectory(
+  staff: StaffDirectoryItem[],
+  categories: StaffDirectory["categories"],
+): StaffDepartment[] {
+  const categoryById = new Map(categories.map((category) => [category.id, category]));
+  const departments = new Map<string, StaffDepartment>();
+
+  for (const person of staff) {
+    const category = person.category_id ? categoryById.get(person.category_id) : undefined;
+    const name = category?.name.trim() || person.category_name?.trim() || "미분류";
+    const color = category?.color || person.category_color;
+    const department = departments.get(name);
+    if (department) {
+      department.staff.push(person);
+      department.color ||= color;
+    } else {
+      departments.set(name, { name, color, staff: [person] });
+    }
+  }
+
+  return [...departments.values()].sort((a, b) =>
+    Number(a.name === "미분류") - Number(b.name === "미분류")
+    || a.name.localeCompare(b.name, "ko"),
+  );
+}
+
 export type StaffAttendance={work_date:string;record_id:string|null;checked_in_at:string|null;checked_out_at:string|null;source:string|null;status:string|null;needs_review:boolean|null;updated_at:string|null;scheduled_start:string|null;scheduled_end:string|null;shift_name:string|null};
 export type StaffScheduleItem={id:string;work_date:string;starts_at:string|null;ends_at:string|null;break_minutes:number;shift_name:string|null;is_day_off:boolean;approval_status:string};
 export type StaffLeave={granted:number;used:number;pending:number;recent:{id:string;starts_on:string;ends_on:string;leave_type:string;day_part:string;amount:number;status:string;created_at:string}[]};

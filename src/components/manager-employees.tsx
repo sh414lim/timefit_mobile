@@ -6,7 +6,21 @@ import {getSupabaseBrowserClient} from "@/auth/supabase";
 import type {MobileRoleContext} from "@/authorization/mobile-context";
 import {isAuthorizationChangedError,requireFreshManagementAuthorization} from "@/authorization/action-guard";
 import {useUpdateSafetyBlocker} from "@/pwa/update-safety";
-import {correctStaffAttendance,loadStaffDetail,loadStaffDirectory,localClock,staffDetailCacheKey,staffDirectoryCacheKey,validateAttendanceCorrection,type AttendanceCorrectionDraft,type StaffDetail,type StaffDirectory} from "@/employees/manager-staff";
+import {
+  correctStaffAttendance,
+  groupStaffDirectory,
+  loadStaffDetail,
+  loadStaffDirectory,
+  localClock,
+  staffDetailCacheKey,
+  staffDirectoryCacheKey,
+  validateAttendanceCorrection,
+  type AttendanceCorrectionDraft,
+  type StaffDetail,
+  type StaffDirectory,
+} from "@/employees/manager-staff";
+import {hasAnyManagementPermission} from "@/authorization/mobile-context";
+import {StaffCreateSheet} from "@/components/staff-create-sheet";
 
 const statusLabel={working:"근무 중",completed:"퇴근 완료",scheduled:"출근 예정",none:"오늘 일정 없음"} as const;
 const money=(value:number|null|undefined)=>value==null?"—":`${new Intl.NumberFormat("ko-KR").format(value)}원`;
@@ -17,10 +31,12 @@ export function ManagerEmployees({context,userContext,onAuthorizationChanged}:{c
   const userId=userContext.profile?.id??"manager",directoryKey=staffDirectoryCacheKey(userId,context.organizationId);
   const [directory,setDirectory]=useState<StaffDirectory|null>(null);const directoryRef=useRef<StaffDirectory|null>(null);
   const [loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
-  const [search,setSearch]=useState(""),[category,setCategory]=useState("all");
+  const [search, setSearch] = useState("");
+  const [department, setDepartment] = useState("");
   const [selectedId,setSelectedId]=useState<string|null>(null),[detailDate,setDetailDate]=useState("");
   const [detail,setDetail]=useState<StaffDetail|null>(null),[detailLoading,setDetailLoading]=useState(false);
   const [correction,setCorrection]=useState<AttendanceCorrectionDraft|null>(null),[confirming,setConfirming]=useState(false),[saving,setSaving]=useState(false),[requestKey,setRequestKey]=useState(()=>crypto.randomUUID());
+  const [creating,setCreating]=useState(false);const canCreate=hasAnyManagementPermission(context,["employee.manage"]);
   useUpdateSafetyBlocker("manager-attendance-correction","근태 보정을 저장 중이에요",saving);
 
   const refreshDirectory=useCallback(async(background=false)=>{if(background)setRefreshing(true);else setLoading(true);setError("");try{const next=await loadStaffDirectory(getSupabaseBrowserClient(),context.organizationId);directoryRef.current=next;setDirectory(next);window.sessionStorage.setItem(directoryKey,JSON.stringify(next));setDetailDate(current=>current||next.referenceDate);}catch{setError(directoryRef.current?"최신 직원 목록을 확인하지 못했어요.":"직원 목록을 불러오지 못했어요.");}finally{setLoading(false);setRefreshing(false);}},[context.organizationId,directoryKey]);
@@ -29,7 +45,33 @@ export function ManagerEmployees({context,userContext,onAuthorizationChanged}:{c
   const loadDetail=useCallback(async(staffId:string,date:string,background=false)=>{if(!background)setDetailLoading(true);setError("");const cacheKey=staffDetailCacheKey(userId,context.organizationId,staffId,date);try{const next=await loadStaffDetail(getSupabaseBrowserClient(),context.organizationId,staffId,date);setDetail(next);window.sessionStorage.setItem(cacheKey,JSON.stringify(next));}catch{setError("직원 상세 정보를 불러오지 못했어요.");}finally{setDetailLoading(false);}},[context.organizationId,userId]);
   useEffect(()=>{if(!selectedId||!detailDate)return;const cacheKey=staffDetailCacheKey(userId,context.organizationId,selectedId,detailDate);const timer=window.setTimeout(()=>{setDetail(null);const cached=window.sessionStorage.getItem(cacheKey);if(cached)try{setDetail(JSON.parse(cached) as StaffDetail);setDetailLoading(false);}catch{window.sessionStorage.removeItem(cacheKey);}void loadDetail(selectedId,detailDate,Boolean(cached));},0);return()=>window.clearTimeout(timer);},[context.organizationId,detailDate,loadDetail,selectedId,userId]);
 
-  const visible=useMemo(()=>{const keyword=search.trim().toLowerCase();return (directory?.staff??[]).filter(staff=>(category==="all"||staff.category_id===category)&&(!keyword||`${staff.name} ${staff.job_title??""}`.toLowerCase().includes(keyword)));},[category,directory?.staff,search]);
+  const departments = useMemo(
+    () => groupStaffDirectory(directory?.staff ?? [], directory?.categories ?? []),
+    [directory],
+  );
+  const selectedDepartment = departments.some(({ name }) => name === department)
+    ? department
+    : "";
+  const keyword = search.trim().toLocaleLowerCase("ko");
+  const visibleDepartments = departments
+    .filter(({ name }) => !selectedDepartment || name === selectedDepartment)
+    .map((group) => ({
+      ...group,
+      staff: group.staff.filter((staff) =>
+        [staff.name, group.name, staff.job_title].join(" ").toLocaleLowerCase("ko").includes(keyword),
+      ),
+    }))
+    .filter(({ staff }) => staff.length > 0);
+  const visibleCount = visibleDepartments.reduce((total, { staff }) => total + staff.length, 0);
+  const filtered = Boolean(keyword || selectedDepartment);
+  const totalStaff = directory?.staff.length ?? 0;
+
+  function openStaff(staffId: string) {
+    setSelectedId(staffId);
+    setDetailDate(directory?.referenceDate ?? "");
+    window.history.replaceState(null, "", `#employees?staff=${encodeURIComponent(staffId)}`);
+  }
+
   function openCorrection(){if(!detail?.attendance)return;setError("");setConfirming(false);setRequestKey(crypto.randomUUID());setCorrection({staffId:detail.basic.id,workDate:detail.reference_date,checkedIn:localClock(detail.attendance.checked_in_at,detail.timezone)||detail.attendance.scheduled_start?.slice(0,5)||"09:00",checkedOut:localClock(detail.attendance.checked_out_at,detail.timezone),reason:"",expectedUpdatedAt:detail.attendance.updated_at});}
   function beginCorrection(){if(!correction)return;const validation=validateAttendanceCorrection(correction);if(validation){setError(validation);return;}setError("");setConfirming(true);}
   async function submitCorrection(){if(!correction||!detail)return;setSaving(true);setError("");try{const client=getSupabaseBrowserClient();await requireFreshManagementAuthorization(client,context.organizationId,["attendance.manage"]);await correctStaffAttendance(client,context.organizationId,detail.timezone,correction,requestKey);setNotice("근태 보정을 저장하고 변경 전후 기록을 남겼어요.");setCorrection(null);setConfirming(false);setRequestKey(crypto.randomUUID());await loadDetail(detail.basic.id,detail.reference_date,true);}catch(nextError){setError(correctionError(nextError));setConfirming(false);if(isAuthorizationChangedError(nextError))await onAuthorizationChanged();if(String((nextError as {message?:string})?.message??"").includes("attendance_record_changed"))await loadDetail(detail.basic.id,detail.reference_date,true);}finally{setSaving(false);}}
@@ -39,9 +81,63 @@ export function ManagerEmployees({context,userContext,onAuthorizationChanged}:{c
   if(error&&!directory)return <section className="staff-state error"><span>연결 오류</span><h2>{error}</h2><button className="primary-button" onClick={()=>void refreshDirectory()}>다시 시도</button></section>;
   return <section className="manager-staff">
     {notice&&<div className="staff-notice" role="status">{notice}<button onClick={()=>setNotice("")}>닫기</button></div>}{error&&<div className="staff-error" role="alert">{error}<button onClick={()=>setError("")}>닫기</button></div>}
-    <div className="staff-tools"><input aria-label="직원 검색" placeholder="이름·직책으로 검색" value={search} onChange={event=>setSearch(event.target.value)}/><select aria-label="담당 범위 필터" value={category} onChange={event=>setCategory(event.target.value)}><option value="all">담당 범위 전체</option>{directory?.categories.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select><button onClick={()=>void refreshDirectory(true)} disabled={refreshing}>{refreshing?"동기화 중…":"새로고침"}</button></div>
-    <div className="staff-list-heading"><div><span>권한 범위 내 직원</span><h2>직원 목록</h2></div><strong>{visible.length}명</strong></div>
-    <div className="staff-list">{visible.length?visible.map(staff=><button key={staff.id} onClick={()=>{setSelectedId(staff.id);setDetailDate(directory?.referenceDate??"");window.history.replaceState(null,"",`#employees?staff=${staff.id}`);}}><span className="staff-avatar" style={{background:`${staff.category_color??"#3182F6"}18`,color:staff.category_color??"#3182F6"}}>{staff.name.slice(0,1)}</span><span><strong>{staff.name}</strong><small>{staff.category_name??"소속 미지정"} · {staff.job_title??"직원"}</small></span><em className={staff.today_status}>{statusLabel[staff.today_status]}</em><i>›</i></button>):<div className="staff-empty"><strong>조건에 맞는 직원이 없어요</strong><p>검색어나 담당 범위를 바꿔 주세요.</p></div>}</div>
+    <div className="staff-list-heading">
+      <div>
+        <h2>직원 목록</h2>
+        <p className="staff-list-count" role="status">
+          {filtered ? `검색 결과 ${visibleCount}명 / 전체 ${totalStaff}명` : `전체 ${totalStaff}명`}
+        </p>
+      </div>
+      <div className="staff-list-actions">
+        <button type="button" onClick={() => void refreshDirectory(true)} disabled={refreshing}>
+          {refreshing ? "동기화 중…" : "새로고침"}
+        </button>
+        {canCreate && <button type="button" className="staff-create-button" onClick={() => setCreating(true)}>직원 추가</button>}
+      </div>
+    </div>
+    <div className="staff-tools">
+      <label>
+        직원 검색
+        <input type="search" placeholder="이름, 부서, 직책" value={search} onChange={(event) => setSearch(event.target.value)} />
+      </label>
+      <label>
+        부서
+        <select value={selectedDepartment} onChange={(event) => setDepartment(event.target.value)}>
+          <option value="">전체 부서</option>
+          {departments.map(({ name }) => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </label>
+    </div>
+    <div className="staff-departments">
+      {visibleCount > 0 ? visibleDepartments.map(({ name, color, staff }) => {
+        const accent = color && /^#[0-9a-f]{6}$/i.test(color) ? color : null;
+        return (
+          <section className="staff-department" key={name}>
+            <div className="staff-department-heading">
+              <h3>{accent && <span style={{ backgroundColor: accent }} aria-hidden="true" />}{name}</h3>
+              <span>{staff.length}명</span>
+            </div>
+            <div className="staff-list">
+              {staff.map((person) => (
+                <button type="button" key={person.id} onClick={() => openStaff(person.id)}>
+                  <span className="staff-avatar" aria-hidden="true" style={accent ? { backgroundColor: `${accent}18` } : undefined}>
+                    {person.name.slice(0, 1)}
+                  </span>
+                  <span><strong>{person.name}</strong><small>{person.job_title ?? "직원"}</small></span>
+                  <em className={person.today_status}>{statusLabel[person.today_status]}</em>
+                  <i aria-hidden="true">›</i>
+                </button>
+              ))}
+            </div>
+          </section>
+        );
+      }) : (
+        <div className="staff-empty">
+          <strong>{filtered ? "조건에 맞는 직원이 없어요." : "조회할 수 있는 직원이 없어요."}</strong>
+          {filtered && <p>검색어나 선택한 부서를 바꿔 주세요.</p>}
+        </div>
+      )}
+    </div>
     {directory&&<p className="staff-sync">사업장 시간대 {directory.timezone} · 마지막 동기화 {new Intl.DateTimeFormat("ko-KR",{hour:"2-digit",minute:"2-digit",timeZone:directory.timezone}).format(new Date(directory.serverTime))}</p>}
     {selectedId&&<div className="staff-detail-modal" role="dialog" aria-modal="true" aria-label="직원 통합 상세"><div className="staff-detail-sheet"><header><div><span>직원 통합 상세</span><h2>{detail?.basic.name??"직원 정보"}</h2></div><button aria-label="닫기" onClick={closeDetail}>×</button></header>{detailLoading&&!detail?<div className="staff-detail-loading"><div className="spinner"/>상세 정보를 불러오고 있어요</div>:detail&&<div className="staff-detail-content">
       <section className="staff-profile-card"><span className="staff-avatar large">{detail.basic.name.slice(0,1)}</span><div><strong>{detail.basic.name}</strong><p>{detail.basic.category_name??"소속 미지정"} · {detail.basic.job_title??"직원"}</p><small>{detail.basic.has_app_account?"앱 계정 연결됨":"앱 계정 미연결"} · 입사 {detail.basic.joined_on}</small></div><label>기준일<input type="date" value={detailDate} onChange={event=>setDetailDate(event.target.value)}/></label></section>
@@ -52,5 +148,6 @@ export function ManagerEmployees({context,userContext,onAuthorizationChanged}:{c
       {detail.history&&<section className="staff-detail-card"><div className="staff-detail-card-heading"><div><span>변경 이력</span><h3>최근 보정·스케줄 변경</h3></div></div><div className="staff-history">{detail.history.length?detail.history.map((item,index)=><div key={`${item.kind}:${item.changed_at}:${index}`}><span>{item.kind==="attendance"?"근태 보정":"스케줄 변경"}</span><strong>{item.work_date} · {item.reason}</strong><small>{new Intl.DateTimeFormat("ko-KR",{dateStyle:"medium",timeStyle:"short",timeZone:detail.timezone}).format(new Date(item.changed_at))}</small></div>):<p>최근 변경 이력이 없어요.</p>}</div></section>}
     </div>}</div></div>}
     {correction&&detail&&<div className="correction-modal" role="dialog" aria-modal="true" aria-label="근태 보정"><div className="correction-sheet"><header><div><span>감사 기록이 남는 작업</span><h2>{confirming?"최종 확인":"근태 보정"}</h2></div><button aria-label="닫기" onClick={()=>{if(!saving){setCorrection(null);setConfirming(false);}}}>×</button></header>{confirming?<div className="correction-confirm"><strong>이 출퇴근 시각으로 보정할까요?</strong><p>{detail.basic.name} · {correction.workDate}<br/>{correction.checkedIn} ~ {correction.checkedOut||"퇴근 미기록"}</p><small>변경 전후 값과 사유가 감사 이력에 저장됩니다.</small><div><button className="secondary-button" onClick={()=>setConfirming(false)}>돌아가기</button><button className="primary-button" disabled={saving} onClick={()=>void submitCorrection()}>{saving?"저장 중…":"보정 확정"}</button></div></div>:<div className="correction-form"><label>근무일<input type="date" value={correction.workDate} onChange={event=>setCorrection({...correction,workDate:event.target.value})}/></label><div><label>출근<input type="time" value={correction.checkedIn} onChange={event=>setCorrection({...correction,checkedIn:event.target.value})}/></label><label>퇴근 <small>미퇴근이면 비워두기</small><input type="time" value={correction.checkedOut} onChange={event=>setCorrection({...correction,checkedOut:event.target.value})}/></label></div><label>정정 사유 <small>{correction.reason.length}/500</small><textarea maxLength={500} value={correction.reason} onChange={event=>setCorrection({...correction,reason:event.target.value})} placeholder="예: QR 퇴근 누락 확인"/></label><button className="primary-button" onClick={beginCorrection}>보정 내용 확인</button></div>}</div></div>}
+    {creating&&directory&&<StaffCreateSheet context={context} userContext={userContext} categories={directory.categories} onClose={()=>setCreating(false)} onCreated={()=>refreshDirectory(true)} onAuthorizationChanged={onAuthorizationChanged}/>}
   </section>;
 }
