@@ -1,8 +1,45 @@
 import {describe,expect,it,vi} from "vitest";
 import {readFileSync} from "node:fs";
-import {correctStaffAttendance,loadStaffDetail,loadStaffDirectory,staffDirectoryCacheKey,validateAttendanceCorrection,zonedDateTimeToIso} from "../src/employees/manager-staff";
+import {correctStaffAttendance,groupStaffDirectory,loadStaffDetail,loadStaffDirectory,staffDirectoryCacheKey,validateAttendanceCorrection,zonedDateTimeToIso,type StaffDirectoryItem} from "../src/employees/manager-staff";
 
 const component=readFileSync(new URL("../src/components/manager-employees.tsx",import.meta.url),"utf8");
+it("groups the visible directory by department and keeps unassigned staff last", () => {
+  const person = (
+    id: string,
+    category_id: StaffDirectoryItem["category_id"],
+    category_name: StaffDirectoryItem["category_name"],
+  ): StaffDirectoryItem => ({
+    id,
+    name: id,
+    category_id,
+    category_name,
+    category_color: null,
+    job_title: null,
+    joined_on: "2026-01-01",
+    employment_status: "active",
+    has_app_account: true,
+    today_status: "none",
+  });
+  const groups = groupStaffDirectory(
+    [
+      person("unassigned", null, " "),
+      person("hall-first", "hall", "이전 부서명"),
+      person("kitchen", "kitchen", "주방팀"),
+      person("hall-second", null, " 홀서비스팀 "),
+    ],
+    [
+      { id: "hall", name: "홀서비스팀", color: "#245bd5" },
+      { id: "unused", name: "직원이 없는 부서", color: "#245bd5" },
+    ],
+  );
+  expect(groups.map(({ name, staff }) => [name, staff.map(({ id }) => id)])).toEqual([
+    ["주방팀", ["kitchen"]],
+    ["홀서비스팀", ["hall-first", "hall-second"]],
+    ["미분류", ["unassigned"]],
+  ]);
+  expect(groups[1].color).toBe("#245bd5");
+});
+
 describe("manager staff detail",()=>{
   it("uses scoped directory and detail RPCs",async()=>{const rpc=vi.fn().mockResolvedValue({data:{data:{staff:[],categories:[]},meta:{}},error:null});await loadStaffDirectory({rpc} as never,"org");expect(rpc).toHaveBeenCalledWith("timefit_user_mobile_manager_staff_directory",expect.objectContaining({p_organization_id:"org"}));rpc.mockResolvedValueOnce({data:{data:{basic:{},capabilities:{}},meta:{}},error:null});await loadStaffDetail({rpc} as never,"org","staff","2026-10-16");expect(rpc).toHaveBeenLastCalledWith("timefit_user_mobile_manager_staff_detail",expect.objectContaining({p_staff_id:"staff"}));});
   it("converts workplace-local clocks to instants",()=>{expect(zonedDateTimeToIso("2026-10-16","09:30","Asia/Seoul")).toBe("2026-10-16T00:30:00.000Z");});

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MobileRoleContext } from "@/authorization/mobile-context";
 import { getSupabaseBrowserClient } from "@/auth/supabase";
 import { formatClock } from "@/attendance/manager-attendance";
-import { attendanceNeedsWorkdayRefresh, attendanceScanDisabled, loadTodayAttendance, qrAttendanceErrorMessage, qrTokenFromUrl, recordQrAttendance, type TodayAttendance } from "@/attendance/employee-qr";
+import { attendanceNeedsWorkdayRefresh, attendanceScanDisabled, effectiveAttendanceAction, loadTodayAttendance, qrAttendanceErrorMessage, qrTokenFromUrl, recordQrAttendance, type TodayAttendance } from "@/attendance/employee-qr";
 import { createQrDiagnosticEvent, qrDiagnosticsEnabled, type QrDiagnosticEvent, type QrDiagnosticStage } from "@/attendance/qr-diagnostics";
 import { QrCameraScanner } from "@/components/qr-camera-scanner";
 import { reportNetworkFailure, reportNetworkSuccess } from "@/network/connectivity";
@@ -26,6 +26,8 @@ export function EmployeeAttendance({ context }: { context: MobileRoleContext }) 
   const [diagnostics, setDiagnostics] = useState<QrDiagnosticEvent[]>([]);
   const requestKeyRef = useRef(crypto.randomUUID());
   const busyRef = useRef(false);
+  const manualDetailsRef = useRef<HTMLDetailsElement>(null);
+  const manualInputRef = useRef<HTMLInputElement>(null);
   useUpdateSafetyBlocker("attendance-write", "출퇴근 기록을 처리 중이에요", busy || recovery !== null);
 
   const addDiagnostic = useCallback((stage: QrDiagnosticStage, detail?: string) => {
@@ -83,7 +85,7 @@ export function EmployeeAttendance({ context }: { context: MobileRoleContext }) 
   }, [refresh, state]);
 
   const submit = useCallback(async (scannedValue?: string, retry?: Recovery) => {
-    if (busyRef.current || state?.nextAction === "completed" || state?.nextAction === "review_required") {
+    if (busyRef.current || effectiveAttendanceAction(state) === "completed") {
       if (diagnosticsEnabled) addDiagnostic("rpc_skipped", !state ? "attendance_state_unavailable" : `next=${state.nextAction}`);
       return;
     }
@@ -140,13 +142,20 @@ export function EmployeeAttendance({ context }: { context: MobileRoleContext }) 
     void submit(normalizedToken);
   }, [submit]);
 
-  const actionLabel = state?.nextAction === "check_out" ? "퇴근" : "출근";
+  function openManualEntry() {
+    setScanning(false);
+    if (manualDetailsRef.current) manualDetailsRef.current.open = true;
+    manualInputRef.current?.focus();
+  }
+
+  const nextAction = effectiveAttendanceAction(state);
+  const actionLabel = nextAction === "check_out" ? "퇴근" : "출근";
   const scanDisabled = attendanceScanDisabled(state, busy, loadingState);
-  const cameraButtonLabel = busy ? "처리 중…" : loadingState ? "출퇴근 상태 확인 중…" : state?.nextAction === "completed" ? "오늘 출퇴근 완료" : state?.nextAction === "review_required" ? "관리자 확인 필요" : `QR 스캔으로 ${actionLabel}`;
+  const cameraButtonLabel = busy ? "처리 중…" : loadingState ? "출퇴근 상태 확인 중…" : nextAction === "completed" ? "오늘 출퇴근 완료" : `QR 스캔으로 ${actionLabel}`;
   return <section className="employee-attendance">
     <div className="attendance-hero">
       <span>{state?.workDate ?? "오늘"}</span>
-      <h2>{state?.nextAction === "check_in" ? "출근 전" : state?.nextAction === "check_out" ? "근무 중" : state?.nextAction === "review_required" ? "관리자 확인 필요" : "오늘 근무 완료"}</h2>
+      <h2>{nextAction === "check_in" ? "출근 전" : nextAction === "check_out" ? "근무 중" : "오늘 근무 완료"}</h2>
       <div><p>출근 <b>{formatClock(state?.checkedInAt ?? null, state?.timezone ?? "Asia/Seoul")}</b></p><p>퇴근 <b>{formatClock(state?.checkedOutAt ?? null, state?.timezone ?? "Asia/Seoul")}</b></p></div>
     </div>
     <div className="qr-entry">
@@ -155,7 +164,7 @@ export function EmployeeAttendance({ context }: { context: MobileRoleContext }) 
       <p className="qr-help">매장에 표시된 QR을 인식하면 서버의 현재 시각으로 출근·퇴근이 즉시 기록됩니다.</p>
       <button className="camera-button" disabled={scanDisabled} onClick={() => { setMessage(""); setScanning(true); }}><span aria-hidden="true">▣</span>{cameraButtonLabel}</button>
       {!state && !loadingState && <button className="secondary-button attendance-retry" onClick={() => void refresh()}>출퇴근 상태 다시 불러오기</button>}
-      <details className="manual-qr"><summary>카메라를 사용할 수 없나요?</summary><label htmlFor="manual-qr-value">QR 링크 또는 코드 직접 입력</label><input id="manual-qr-value" value={token} onChange={(event) => setToken(event.target.value)} placeholder="QR 링크 또는 코드"/><button className="secondary-button" disabled={scanDisabled} onClick={() => void submit()}>{`코드로 ${actionLabel}`}</button></details>
+      <details className="manual-qr" ref={manualDetailsRef}><summary>카메라를 사용할 수 없나요?</summary><label htmlFor="manual-qr-value">QR 링크 또는 코드 직접 입력</label><input id="manual-qr-value" ref={manualInputRef} value={token} onChange={(event) => setToken(event.target.value)} placeholder="QR 링크 또는 코드"/><button className="secondary-button" disabled={scanDisabled} onClick={() => void submit()}>{`코드로 ${actionLabel}`}</button></details>
       {message && <p className="attendance-message" role="status" aria-live="polite">{message}</p>}
       {recovery && <div className="request-recovery" role="alert"><span>출퇴근 저장 여부를 다시 확인해야 해요.</span><button disabled={busy || !isBrowserOnline()} onClick={() => void submit(undefined, recovery)}>저장 여부 확인</button></div>}
     </div>
@@ -166,7 +175,7 @@ export function EmployeeAttendance({ context }: { context: MobileRoleContext }) 
       <ol>{diagnostics.length ? diagnostics.map((event, index) => <li key={`${event.occurredAt}-${index}`}><time>{new Date(event.occurredAt).toLocaleTimeString("ko-KR", { hour12: false })}</time><strong>{event.label}</strong>{event.detail && <code>{event.detail}</code>}</li>) : <li className="empty">아직 진단 이벤트가 없습니다.</li>}</ol>
     </section>}
     {scanning && (
-      <QrCameraScanner busy={busy} onCancel={() => setScanning(false)} onDiagnostic={diagnosticsEnabled ? addDiagnostic : undefined} onScan={handleScan}/>
+      <QrCameraScanner busy={busy} onCancel={() => setScanning(false)} onManualEntry={openManualEntry} onDiagnostic={diagnosticsEnabled ? addDiagnostic : undefined} onScan={handleScan}/>
     )}
   </section>;
 }

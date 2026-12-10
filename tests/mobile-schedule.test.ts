@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addDays, cacheKey, leaveConflictsWithSchedule, leaveCovers, monthRange, scheduleMinutes, scheduleTargetFromHash, startOfWeek, type ScheduleItem } from "../src/schedule/mobile-schedule";
+import { addDays, cacheKey, leaveConflictsWithSchedule, leaveCovers, monthRange, scheduleMinutes, scheduleTargetFromHash, shiftMonthStart, startOfWeek, type ScheduleItem } from "../src/schedule/mobile-schedule";
 
 const shift: ScheduleItem = { id:"s",work_date:"2026-10-04",starts_at:"09:00:00",ends_at:"18:00:00",break_minutes:60,shift_name:"일반",is_day_off:false,updated_at:"2026-10-01T00:00:00Z",schedule_revision:2,acknowledged_revision:1,changed:true,previous:null };
 
@@ -18,6 +18,12 @@ describe("mobile employee schedule", () => {
   it("calculates payable scheduled duration after break", () => {
     expect(scheduleMinutes(shift)).toBe(480);
     expect(scheduleMinutes({...shift,starts_at:"22:00:00",ends_at:"06:00:00"})).toBe(420);
+  });
+
+  it("moves one calendar month across short months and year boundaries", () => {
+    expect(shiftMonthStart("2026-03-01", -1)).toBe("2026-02-01");
+    expect(shiftMonthStart("2026-08-31", 1)).toBe("2026-09-01");
+    expect(shiftMonthStart("2026-01-01", -1)).toBe("2025-12-01");
   });
 
   it("expands approved leave dates and isolates caches by user and organization", () => {

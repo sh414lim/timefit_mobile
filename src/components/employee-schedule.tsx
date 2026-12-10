@@ -5,7 +5,7 @@ import type { UserContext } from "@/auth/user-context";
 import { getSupabaseBrowserClient } from "@/auth/supabase";
 import type { MobileRoleContext } from "@/authorization/mobile-context";
 import { canEnablePush, enableSchedulePush, getPushStatus, type PushStatus } from "@/notifications/push";
-import { acknowledgeSchedule, addDays, cacheKey, dateKeyInTimeZone, leaveConflictsWithSchedule, leaveCovers, loadMobileScheduleRange, monthRange, scheduleMinutes, scheduleTargetFromHash, startOfWeek, type MobileScheduleRange, type ScheduleItem } from "@/schedule/mobile-schedule";
+import { acknowledgeSchedule, addDays, cacheKey, dateKeyInTimeZone, leaveConflictsWithSchedule, leaveCovers, loadMobileScheduleRange, monthRange, scheduleMinutes, scheduleTargetFromHash, shiftMonthStart, startOfWeek, type MobileScheduleRange, type ScheduleItem } from "@/schedule/mobile-schedule";
 import { reportNetworkFailure, reportNetworkSuccess } from "@/network/connectivity";
 import { classifyRequestFailure, isBrowserOnline, withRequestTimeout } from "@/network/request-policy";
 
@@ -86,9 +86,9 @@ export function EmployeeSchedule({ context, userContext }: { context: MobileRole
   const selectedLeaves = schedule?.leaves.filter((leave) => leaveCovers(leave, selected)) ?? [];
 
   function move(direction: number) {
-    const next = addDays(anchor, direction * (mode === "week" ? 7 : 32));
-    const normalized = mode === "month" ? `${next.slice(0, 7)}-01` : next;
-    setAnchor(normalized); setSelected(normalized);
+    const next = mode === "month" ? shiftMonthStart(anchor, direction) : addDays(selected, direction * 7);
+    setAnchor(next);
+    setSelected(next);
   }
 
   async function acknowledge(item: ScheduleItem) {
